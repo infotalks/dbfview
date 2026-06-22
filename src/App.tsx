@@ -605,10 +605,89 @@ function SchemaView({ table }: { table: TableMeta }) {
   );
 }
 
+// ---- SQL 自动补全辅助 ----
+
+const SQL_KEYWORDS = [
+  "SELECT", "FROM", "WHERE", "AND", "OR", "NOT", "ORDER BY", "GROUP BY",
+  "HAVING", "LIMIT", "OFFSET", "JOIN", "INNER JOIN", "LEFT JOIN", "RIGHT JOIN",
+  "ON", "AS", "IN", "LIKE", "BETWEEN", "EXISTS", "IS NULL", "IS NOT NULL",
+  "DISTINCT", "COUNT", "SUM", "AVG", "MAX", "MIN",
+  "INSERT INTO", "VALUES", "UPDATE", "SET", "DELETE FROM",
+  "UNION", "ALL", "CASE", "WHEN", "THEN", "ELSE", "END", "NULL", "TRUE", "FALSE",
+];
+
+interface Suggestion { text: string; kind: "keyword" | "table" | "column"; hint?: string; }
+
+function wordAtCursor(text: string, pos: number): { word: string; start: number } {
+  let start = pos;
+  while (start > 0 && /\w/.test(text[start - 1])) start--;
+  return { word: text.slice(start, pos), start };
+}
+
+function buildSuggestions(word: string, tables: TableMeta[]): Suggestion[] {
+  if (!word) return [];
+  const upper = word.toUpperCase();
+  const results: Suggestion[] = [];
+  for (const kw of SQL_KEYWORDS) {
+    if (kw.startsWith(upper)) results.push({ text: kw, kind: "keyword" });
+  }
+  for (const t of tables) {
+    if (t.table_name.toUpperCase().startsWith(upper))
+      results.push({ text: t.table_name, kind: "table" });
+  }
+  const seen = new Set<string>();
+  for (const t of tables) {
+    for (const col of t.columns) {
+      const key = col.name.toUpperCase();
+      if (key.startsWith(upper))
+        results.push({ text: col.name, kind: "column", hint: seen.has(key) ? t.table_name : undefined });
+      seen.add(key);
+    }
+  }
+  return results.slice(0, 12);
+}
+
+function caretCoords(ta: HTMLTextAreaElement): { top: number; left: number } {
+  const style = window.getComputedStyle(ta);
+  const mirror = document.createElement("div");
+  Object.assign(mirror.style, {
+    position: "fixed", top: "-9999px", left: "-9999px", visibility: "hidden",
+    whiteSpace: "pre-wrap", wordWrap: "break-word", overflow: "hidden",
+    width: ta.offsetWidth + "px",
+    paddingTop: style.paddingTop, paddingBottom: style.paddingBottom,
+    paddingLeft: style.paddingLeft, paddingRight: style.paddingRight,
+    fontFamily: style.fontFamily, fontSize: style.fontSize,
+    fontWeight: style.fontWeight, lineHeight: style.lineHeight,
+    letterSpacing: style.letterSpacing, boxSizing: style.boxSizing,
+  });
+  mirror.textContent = ta.value.slice(0, ta.selectionStart ?? 0);
+  const caret = document.createElement("span");
+  caret.textContent = "​";
+  mirror.appendChild(caret);
+  document.body.appendChild(mirror);
+  const taRect = ta.getBoundingClientRect();
+  const lineH = parseFloat(style.lineHeight) || 18;
+  const top = taRect.top + caret.offsetTop + lineH - ta.scrollTop;
+  const left = taRect.left + caret.offsetLeft;
+  document.body.removeChild(mirror);
+  return { top, left };
+}
+
 // ---- SqlView 组件（带 Loading 遮罩 + 分页 + 导出 + SQL 历史） ----
 
-function SqlView({ addToast }: { addToast: (type: Toast["type"], msg: string) => void }) {
-  const [sql, setSql] = useState("SELECT * FROM ");
+function SqlView({
+  addToast,
+  initialSql = "SELECT * FROM ",
+  onSqlChange,
+  tables = [],
+}: {
+  addToast: (type: Toast["type"], msg: string) => void;
+  initialSql?: string;
+  onSqlChange?: (sql: string) => void;
+  tables?: TableMeta[];
+}) {
+  const [sql, setSql] = useState(initialSql);
+  const updateSql = (v: string) => { setSql(v); onSqlChange?.(v); };
   const [result, setResult] = useState<QueryResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
@@ -621,6 +700,47 @@ function SqlView({ addToast }: { addToast: (type: Toast["type"], msg: string) =>
   const historyDropRef = useRef<HTMLDivElement>(null);
   const [sortCol, setSortCol] = useState<string | null>(null);
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
+
+  // 自动补全
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
+  const [showSugg, setShowSugg] = useState(false);
+  const [suggIdx, setSuggIdx] = useState(0);
+  const [wordStart, setWordStart] = useState(0);
+  const [suggPos, setSuggPos] = useState({ top: 0, left: 0 });
+
+  const triggerAc = (newSql: string, ta: HTMLTextAreaElement) => {
+    const pos = ta.selectionStart ?? newSql.length;
+    const { word, start } = wordAtCursor(newSql, pos);
+    if (word.length >= 1) {
+      const suggs = buildSuggestions(word, tables);
+      if (suggs.length > 0) {
+        setSuggestions(suggs);
+        setSuggIdx(0);
+        setWordStart(start);
+        setSuggPos(caretCoords(ta));
+        setShowSugg(true);
+        return;
+      }
+    }
+    setShowSugg(false);
+  };
+
+  const applySuggestion = (s: Suggestion) => {
+    const ta = textareaRef.current;
+    if (!ta) return;
+    const pos = ta.selectionStart ?? sql.length;
+    const newSql = sql.slice(0, wordStart) + s.text + sql.slice(pos);
+    updateSql(newSql);
+    setShowSugg(false);
+    requestAnimationFrame(() => {
+      if (textareaRef.current) {
+        const cursor = wordStart + s.text.length;
+        textareaRef.current.setSelectionRange(cursor, cursor);
+        textareaRef.current.focus();
+      }
+    });
+  };
 
   // 点击外部关闭历史下拉
   useEffect(() => {
@@ -741,18 +861,47 @@ function SqlView({ addToast }: { addToast: (type: Toast["type"], msg: string) =>
     <>
       <div className="sql-editor-area">
         <textarea
+          ref={textareaRef}
           className="sql-textarea"
           value={sql}
-          onChange={(e) => setSql(e.target.value)}
+          onChange={(e) => {
+            updateSql(e.target.value);
+            triggerAc(e.target.value, e.target);
+          }}
           onKeyDown={(e) => {
+            if (showSugg && suggestions.length > 0) {
+              if (e.key === "ArrowDown") { e.preventDefault(); setSuggIdx((i) => (i + 1) % suggestions.length); return; }
+              if (e.key === "ArrowUp")   { e.preventDefault(); setSuggIdx((i) => (i - 1 + suggestions.length) % suggestions.length); return; }
+              if (e.key === "Tab" || (e.key === "Enter" && !e.metaKey && !e.ctrlKey)) {
+                e.preventDefault(); applySuggestion(suggestions[suggIdx]); return;
+              }
+              if (e.key === "Escape") { setShowSugg(false); return; }
+            }
             if ((e.key === "Enter" && (e.metaKey || e.ctrlKey)) || (e.key === "r" && e.metaKey)) {
-              e.preventDefault();
-              run();
+              e.preventDefault(); run();
             }
           }}
+          onBlur={() => setTimeout(() => setShowSugg(false), 150)}
           rows={4}
           spellCheck={false}
         />
+        {showSugg && suggestions.length > 0 && (
+          <div className="sql-ac-dropdown" style={{ top: suggPos.top, left: suggPos.left }}>
+            {suggestions.map((s, i) => (
+              <div
+                key={`${s.kind}-${s.text}`}
+                className={`sql-ac-item${i === suggIdx ? " active" : ""}`}
+                onMouseDown={(e) => { e.preventDefault(); applySuggestion(s); }}
+              >
+                <span className={`sql-ac-badge ${s.kind}`}>
+                  {s.kind === "keyword" ? "K" : s.kind === "table" ? "T" : "C"}
+                </span>
+                <span className="sql-ac-text">{s.text}</span>
+                {s.hint && <span className="sql-ac-hint">{s.hint}</span>}
+              </div>
+            ))}
+          </div>
+        )}
         <div style={{ display: "flex", gap: 6, marginTop: 6, position: "relative" }}>
           <button className="btn primary" onClick={run} disabled={running}>
             {running ? <span className="loading-spinner" /> : "▶"} 执行 <span style={{ color: "rgba(255,255,255,0.5)", fontSize: 11 }}>⌘R / ⌘↩</span>
@@ -780,7 +929,7 @@ function SqlView({ addToast }: { addToast: (type: Toast["type"], msg: string) =>
                   key={i}
                   className="history-item"
                   title={item}
-                  onClick={() => { setSql(item); setShowHistory(false); }}
+                  onClick={() => { updateSql(item); setShowHistory(false); }}
                 >
                   {item.length > 80 ? item.slice(0, 80) + "…" : item}
                 </div>
@@ -1159,6 +1308,7 @@ export default function App() {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const toastId = useRef(0);
   const [isDragging, setIsDragging] = useState(false);
+  const [sqlPerTable, setSqlPerTable] = useState<Record<string, string>>({});
   const encodingRef = useRef(encoding);
 
   // modal 状态
@@ -1289,6 +1439,14 @@ export default function App() {
   };
 
   const activeTableMeta = tables.find((t) => t.table_name === activeTable) ?? null;
+
+  const activeSql = activeTable
+    ? (sqlPerTable[activeTable] ?? `SELECT * FROM ${activeTable}`)
+    : "SELECT * FROM ";
+
+  const handleSqlChange = useCallback((sql: string) => {
+    if (activeTable) setSqlPerTable((prev) => ({ ...prev, [activeTable]: sql }));
+  }, [activeTable]);
 
   return (
     <>
@@ -1425,7 +1583,14 @@ export default function App() {
               <div className="tab-content">
                 {activeTab === "data" && <TableView table={activeTableMeta} addToast={addToast} />}
                 {activeTab === "schema" && <SchemaView table={activeTableMeta} />}
-                {activeTab === "sql" && <SqlView addToast={addToast} />}
+                {activeTab === "sql" && (
+                  <SqlView
+                    addToast={addToast}
+                    initialSql={activeSql}
+                    onSqlChange={handleSqlChange}
+                    tables={tables}
+                  />
+                )}
               </div>
             </>
           )}
