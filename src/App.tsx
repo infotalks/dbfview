@@ -1340,6 +1340,28 @@ export default function App() {
   useEffect(() => { encodingRef.current = encoding; }, [encoding]);
 
   useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      const target = (e.target as HTMLElement | null) ?? (document.activeElement as HTMLElement | null);
+      const tagName = target?.tagName;
+      const isEditable =
+        tagName === "INPUT" ||
+        tagName === "TEXTAREA" ||
+        tagName === "SELECT" ||
+        target?.isContentEditable;
+
+      if (isEditable || dropModal || renameModal || exportModal || reEncodeModal) return;
+      if (e.key !== "Delete" && e.key !== "Backspace") return;
+      if (!activeTable) return;
+
+      e.preventDefault();
+      setDropModal(true);
+    };
+
+    document.addEventListener("keydown", handler);
+    return () => document.removeEventListener("keydown", handler);
+  }, [activeTable, dropModal, renameModal, exportModal, reEncodeModal]);
+
+  useEffect(() => {
     let unlisten: (() => void) | null = null;
 
     getCurrentWindow().onDragDropEvent((event) => {
