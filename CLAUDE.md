@@ -65,5 +65,6 @@ If implementation conflicts with requirements, design, or acceptance criteria, C
 
 > 本段由 at-decisions-sync 自动生成，请勿手改。改决策请编辑 .ai-dev/decisions/。
 
-_(暂无已批准决策)_
+- [D-0001] 破坏性删除的键盘触发必须经二次确认（范围：前端所有破坏性操作的键盘快捷键（当前：删表）；机检：kbd-delete-goes-through-confirm）
+- [D-0002] 全局删除键监听必须带焦点与弹窗护栏（范围：前端全局键盘监听中的破坏性快捷键（当前：删表的 Delete/Backspace）；机检：kbd-delete-has-focus-guard）
 <!-- AT-DECISIONS:END -->

@@ -1,0 +1,24 @@
+{
+  "task_id": "T-20260707-kbd-drop-table",
+  "tier": "HEAVY",
+  "design_approved": true,
+  "decisions_applied": ["D-0001", "D-0002"],
+  "changed_files": ["src/App.tsx"],
+  "change_stat": "+22/-0",
+  "within_codexallow": true,
+  "guard_flags": {
+    "out-of-bounds": "仅 at-design 阶段 Claude 创建的工作流文件(.ai-dev/**, CLAUDE.md, scripts/**, .claude/tmp)，非 Codex 产品代码；Codex 唯一改动 src/App.tsx 在 src/** 范围内",
+    "preexisting-dirty": "是——工作流脚手架未提交",
+    "blocking": false
+  },
+  "quality_gate": "pass",
+  "decisions_gate": "2 条机检通过 (kbd-delete-goes-through-confirm, kbd-delete-has-focus-guard)",
+  "acceptance_criteria": {
+    "1_selected_delete_opens_modal": "pass (代码核验)",
+    "2_editable_focus_ignored": "pass (isEditable 护栏)",
+    "3_modal_open_ignored": "pass",
+    "4_no_active_silent": "pass",
+    "5_no_direct_drop_table": "pass (仅 setDropModal)",
+    "6_make_verify": "pass"
+  }
+}

@@ -1,1 +1,1 @@
-[]
+[{"id":"D-0001","title":"破坏性删除的键盘触发必须经二次确认","scope":"前端所有破坏性操作的键盘快捷键（当前：删表）","checkable":true,"check_id":"kbd-delete-goes-through-confirm","review_by":"-"},{"id":"D-0002","title":"全局删除键监听必须带焦点与弹窗护栏","scope":"前端全局键盘监听中的破坏性快捷键（当前：删表的 Delete/Backspace）","checkable":true,"check_id":"kbd-delete-has-focus-guard","review_by":"-"}]

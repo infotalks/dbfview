@@ -1,0 +1,11 @@
+{
+  "task_id": "T-20260707-kbd-drop-table",
+  "tier": "HEAVY",
+  "branch": "main",
+  "base_commit": "6988196",
+  "design_approved": true,
+  "decisions": ["D-0001", "D-0002"],
+  "phase": "done",
+  "repair_cycles": 0,
+  "quality_gate": "pass"
+}

@@ -55,6 +55,36 @@ dgate__no-direct-mongo-in-cache() {
   return 0
 }
 
+# ── 键盘删除功能探针 ──
+# src/App.tsx 是否已实现"按 Delete/Backspace 触发删表"(以 KeyboardEvent.key 字符串为标志)。
+# 功能未落地时,下面两条检查 vacuously 通过,不让质量门提前变红;
+# 功能一旦落地,即强制校验 confirm 走向(D-0001)与焦点护栏(D-0002)。
+_kbd_delete_feature_present() {
+  [ -f src/App.tsx ] || return 1
+  grep -qE '"(Delete|Backspace)"' src/App.tsx
+}
+
+# D-0001 / kbd-delete-goes-through-confirm:
+#   键盘删除只能打开二次确认弹窗,不得在键盘路径直接调用 drop_table。
+dgate__kbd-delete-goes-through-confirm() {
+  _kbd_delete_feature_present || return 0
+  if ! grep -q "setDropModal(" src/App.tsx; then
+    echo "  违反: 已有 Delete/Backspace 键处理,但未见 setDropModal( —— 键盘删除必须经确认弹窗。"
+    return 1
+  fi
+  return 0
+}
+
+# D-0002 / kbd-delete-has-focus-guard:
+#   全局删除键监听必须带焦点/弹窗护栏,防止在输入框内(尤其 Backspace)误触发。
+dgate__kbd-delete-has-focus-guard() {
+  _kbd_delete_feature_present || return 0
+  if grep -q "isContentEditable" src/App.tsx; then return 0; fi
+  if grep -q "tagName" src/App.tsx && grep -qE "INPUT|TEXTAREA|SELECT" src/App.tsx; then return 0; fi
+  echo "  违反: 已有 Delete/Backspace 键处理,但未见焦点护栏(tagName/isContentEditable 判断) —— 可能在输入框内误触发删表。"
+  return 1
+}
+
 # ─────────────────────────── 运行器 ───────────────────────────
 [ -d "$DEC_DIR" ] || { echo "decisions-gate: 无 $DEC_DIR ，跳过。"; exit 0; }
 

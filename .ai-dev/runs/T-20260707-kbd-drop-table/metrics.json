@@ -1,0 +1,14 @@
+{
+  "task_id": "T-20260707-kbd-drop-table",
+  "tier": "HEAVY",
+  "design_gate": "passed (at-design, human-approved 2026-07-07)",
+  "preflight": "passed",
+  "codex_tokens": 44011,
+  "repair_cycles": 0,
+  "changed_files_count": 1,
+  "code_change_stat": "+22/-0",
+  "quality_gate_result": "pass",
+  "decisions_gate_checks": 2,
+  "blocking_flags": 0,
+  "outcome": "done"
+}
