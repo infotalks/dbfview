@@ -76,6 +76,95 @@ function computeColWidths(columns: string[], rows: (string | number | null)[][])
   });
 }
 
+interface GridMatch {
+  row: number;
+  col: number;
+}
+
+function cellText(cell: string | number | null): string {
+  return cell === null ? "NULL" : String(cell);
+}
+
+function buildGridMatches(result: QueryResult, query: string): GridMatch[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return [];
+  const matches: GridMatch[] = [];
+  result.rows.forEach((row, ri) => {
+    row.forEach((cell, ci) => {
+      if (cellText(cell).toLowerCase().includes(needle)) {
+        matches.push({ row: ri, col: ci });
+      }
+    });
+  });
+  return matches;
+}
+
+function highlightText(text: string, query: string) {
+  const needle = query.trim();
+  if (!needle) return text;
+  const idx = text.toLowerCase().indexOf(needle.toLowerCase());
+  if (idx < 0) return text;
+  return (
+    <>
+      {text.slice(0, idx)}
+      <mark className="find-hit-text">{text.slice(idx, idx + needle.length)}</mark>
+      {text.slice(idx + needle.length)}
+    </>
+  );
+}
+
+function FindBar({
+  query,
+  onQueryChange,
+  current,
+  total,
+  onPrev,
+  onNext,
+  onClose,
+  inputRef,
+  placeholder = "查找...",
+}: {
+  query: string;
+  onQueryChange: (value: string) => void;
+  current: number;
+  total: number;
+  onPrev: () => void;
+  onNext: () => void;
+  onClose: () => void;
+  inputRef?: React.RefObject<HTMLInputElement | null>;
+  placeholder?: string;
+}) {
+  return (
+    <div className="find-bar">
+      <input
+        ref={inputRef}
+        className="input find-input"
+        placeholder={placeholder}
+        value={query}
+        onChange={(e) => onQueryChange(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            e.stopPropagation();
+            if (e.shiftKey) onPrev();
+            else onNext();
+          } else if (e.key === "Escape") {
+            e.preventDefault();
+            e.stopPropagation();
+            onClose();
+          }
+        }}
+      />
+      <span className="find-count">
+        {query.trim() ? (total > 0 ? `${current + 1} / ${total}` : "0 / 0") : "输入关键词"}
+      </span>
+      <button className="btn icon-btn" title="上一条" onClick={onPrev} disabled={total === 0}>↑</button>
+      <button className="btn icon-btn" title="下一条" onClick={onNext} disabled={total === 0}>↓</button>
+      <button className="btn icon-btn" title="关闭" onClick={onClose}>×</button>
+    </div>
+  );
+}
+
 interface DataGridProps {
   result: QueryResult;
   sortCol?: string | null;
@@ -92,8 +181,12 @@ const DataGrid = React.memo(function DataGrid({
 }: DataGridProps) {
   const [selectedCell, setSelectedCell] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const findInputRef = useRef<HTMLInputElement>(null);
   const [containerHeight, setContainerHeight] = useState(400);
   const [scrollTop, setScrollTop] = useState(0);
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState("");
+  const [activeMatchIndex, setActiveMatchIndex] = useState(0);
 
   useEffect(() => {
     setSelectedCell(null);
@@ -124,6 +217,67 @@ const DataGrid = React.memo(function DataGrid({
     () => computeColWidths(result.columns, result.rows),
     [result]
   );
+  const matches = useMemo(() => buildGridMatches(result, findQuery), [result, findQuery]);
+  const matchKeys = useMemo(
+    () => new Set(matches.map((m) => `${m.row}-${m.col}`)),
+    [matches]
+  );
+  const activeMatch = matches[activeMatchIndex] ?? null;
+
+  useEffect(() => {
+    setActiveMatchIndex(0);
+  }, [findQuery, result]);
+
+  useEffect(() => {
+    if (!findOpen) return;
+    requestAnimationFrame(() => {
+      findInputRef.current?.focus();
+      findInputRef.current?.select();
+    });
+  }, [findOpen]);
+
+  useEffect(() => {
+    if (!activeMatch || !containerRef.current) return;
+    const targetTop = activeMatch.row * ROW_HEIGHT;
+    const currentTop = containerRef.current.scrollTop;
+    const currentBottom = currentTop + containerRef.current.clientHeight - ROW_HEIGHT;
+    if (targetTop < currentTop || targetTop > currentBottom) {
+      containerRef.current.scrollTop = Math.max(0, targetTop - ROW_HEIGHT * 2);
+    }
+  }, [activeMatch]);
+
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        setFindOpen(true);
+        return;
+      }
+      if (!findOpen) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setFindOpen(false);
+      } else if (e.key === "Enter" && matches.length > 0) {
+        e.preventDefault();
+        setActiveMatchIndex((i) => e.shiftKey
+          ? (i - 1 + matches.length) % matches.length
+          : (i + 1) % matches.length
+        );
+      }
+    };
+    document.addEventListener("keydown", handler);
+    return () => document.removeEventListener("keydown", handler);
+  }, [findOpen, matches.length]);
+
+  const goPrevMatch = () => {
+    if (matches.length === 0) return;
+    setActiveMatchIndex((i) => (i - 1 + matches.length) % matches.length);
+  };
+
+  const goNextMatch = () => {
+    if (matches.length === 0) return;
+    setActiveMatchIndex((i) => (i + 1) % matches.length);
+  };
 
   const hasRowEditing = !!onRowClick || !!onRowDoubleClick;
   const rowCount = result.rows.length;
@@ -134,91 +288,111 @@ const DataGrid = React.memo(function DataGrid({
   const colSpan = result.columns.length + 1;
 
   return (
-    <div
-      ref={containerRef}
-      className="data-grid-wrapper"
-      onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
-    >
-      <table className="data-grid">
-        <colgroup>
-          <col style={{ width: 50 }} />
-          {colWidths.map((w, i) => <col key={i} style={{ width: w }} />)}
-        </colgroup>
-        <thead>
-          <tr>
-            <th>#</th>
-            {result.columns.map((col) => {
-              const active = sortCol === col;
+    <div className="data-grid-host">
+      {findOpen && (
+        <FindBar
+          query={findQuery}
+          onQueryChange={setFindQuery}
+          current={activeMatchIndex}
+          total={matches.length}
+          onPrev={goPrevMatch}
+          onNext={goNextMatch}
+          onClose={() => setFindOpen(false)}
+          inputRef={findInputRef}
+          placeholder="查找当前结果..."
+        />
+      )}
+      <div
+        ref={containerRef}
+        className="data-grid-wrapper"
+        onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
+      >
+        <table className="data-grid">
+          <colgroup>
+            <col style={{ width: 50 }} />
+            {colWidths.map((w, i) => <col key={i} style={{ width: w }} />)}
+          </colgroup>
+          <thead>
+            <tr>
+              <th>#</th>
+              {result.columns.map((col) => {
+                const active = sortCol === col;
+                return (
+                  <th
+                    key={col}
+                    title={col}
+                    className={`sortable-th${active ? " sort-active" : ""}`}
+                    onClick={() => onSort?.(col)}
+                  >
+                    {col}
+                    <span className="sort-icon">
+                      {active ? (sortDir === "asc" ? "↑" : "↓") : "↕"}
+                    </span>
+                  </th>
+                );
+              })}
+            </tr>
+          </thead>
+          <tbody>
+            {paddingTop > 0 && (
+              <tr className="virt-spacer">
+                <td colSpan={colSpan} style={{ height: paddingTop }} />
+              </tr>
+            )}
+            {result.rows.slice(startIndex, endIndex).map((row, vi) => {
+              const ri = startIndex + vi;
+              const rowid = result.rowids?.[ri];
+              const isSelected = rowid !== undefined && selectedRowids?.has(rowid);
               return (
-                <th
-                  key={col}
-                  title={col}
-                  className={`sortable-th${active ? " sort-active" : ""}`}
-                  onClick={() => onSort?.(col)}
+                <tr
+                  key={ri}
+                  className={[
+                    ri % 2 === 1 ? "row-stripe" : "",
+                    isSelected ? "row-selected" : "",
+                    hasRowEditing ? "row-clickable" : "",
+                  ].filter(Boolean).join(" ")}
+                  onClick={() => rowid !== undefined && onRowClick?.(rowid)}
+                  onDoubleClick={() => rowid !== undefined && onRowDoubleClick?.(rowid, row, ri)}
                 >
-                  {col}
-                  <span className="sort-icon">
-                    {active ? (sortDir === "asc" ? "↑" : "↓") : "↕"}
-                  </span>
-                </th>
+                  <td>{(result.page - 1) * result.page_size + ri + 1}</td>
+                  {row.map((cell, ci) => {
+                    const key = `${ri}-${ci}`;
+                    const isMatch = matchKeys.has(`${ri}-${ci}`);
+                    const isActiveMatch = activeMatch?.row === ri && activeMatch.col === ci;
+                    const cls = [
+                      cell === null ? "null-val" : typeof cell === "number" ? "num-val" : "",
+                      "selectable",
+                      selectedCell === key ? "cell-selected" : "",
+                      isMatch ? "find-hit-cell" : "",
+                      isActiveMatch ? "find-hit-active" : "",
+                    ].filter(Boolean).join(" ");
+                    const text = cellText(cell);
+                    return (
+                      <td
+                        key={ci}
+                        className={cls}
+                        title={text}
+                        onDoubleClick={(e) => {
+                          if (hasRowEditing) return;
+                          e.stopPropagation();
+                          handleCellDoubleClick(e, key);
+                        }}
+                      >
+                        {isMatch ? highlightText(text, findQuery) : text}
+                      </td>
+                    );
+                  })}
+                </tr>
               );
             })}
-          </tr>
-        </thead>
-        <tbody>
-          {paddingTop > 0 && (
-            <tr className="virt-spacer">
-              <td colSpan={colSpan} style={{ height: paddingTop }} />
-            </tr>
-          )}
-          {result.rows.slice(startIndex, endIndex).map((row, vi) => {
-            const ri = startIndex + vi;
-            const rowid = result.rowids?.[ri];
-            const isSelected = rowid !== undefined && selectedRowids?.has(rowid);
-            return (
-              <tr
-                key={ri}
-                className={[
-                  ri % 2 === 1 ? "row-stripe" : "",
-                  isSelected ? "row-selected" : "",
-                  hasRowEditing ? "row-clickable" : "",
-                ].filter(Boolean).join(" ")}
-                onClick={() => rowid !== undefined && onRowClick?.(rowid)}
-                onDoubleClick={() => rowid !== undefined && onRowDoubleClick?.(rowid, row, ri)}
-              >
-                <td>{(result.page - 1) * result.page_size + ri + 1}</td>
-                {row.map((cell, ci) => {
-                  const key = `${ri}-${ci}`;
-                  const cls = [
-                    cell === null ? "null-val" : typeof cell === "number" ? "num-val" : "",
-                    "selectable",
-                    selectedCell === key ? "cell-selected" : "",
-                  ].filter(Boolean).join(" ");
-                  return (
-                    <td
-                      key={ci}
-                      className={cls}
-                      title={cell === null ? "NULL" : String(cell)}
-                      onDoubleClick={(e) => {
-                        if (hasRowEditing) return;
-                        e.stopPropagation();
-                        handleCellDoubleClick(e, key);
-                      }}
-                    >
-                      {cell === null ? "NULL" : String(cell)}
-                    </td>
-                  );
-                })}
+            {paddingBottom > 0 && (
+              <tr className="virt-spacer">
+                <td colSpan={colSpan} style={{ height: paddingBottom }} />
               </tr>
-            );
-          })}
-          {paddingBottom > 0 && (
-            <tr className="virt-spacer">
-              <td colSpan={colSpan} style={{ height: paddingBottom }} />
-            </tr>
-          )}
-        </tbody>
-      </table>
+            )}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 });
@@ -563,11 +737,111 @@ function TableView({
 // ---- SchemaView 组件 ----
 
 function SchemaView({ table }: { table: TableMeta }) {
+  const findInputRef = useRef<HTMLInputElement>(null);
+  const rowRefs = useRef<(HTMLTableRowElement | null)[]>([]);
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState("");
+  const [activeMatchIndex, setActiveMatchIndex] = useState(0);
+
   const typeClass = (t: string) =>
     t === "TEXT" ? "text" : t === "INTEGER" ? "integer" : t === "REAL" ? "real" : "text";
 
+  const schemaRows = useMemo(
+    () => table.columns.map((col, i) => [
+      String(i + 1),
+      col.name,
+      col.dbf_type,
+      col.sqlite_type,
+      String(col.length),
+      col.decimal_places > 0 ? String(col.decimal_places) : "-",
+    ]),
+    [table.columns]
+  );
+
+  const matches = useMemo(() => {
+    const needle = findQuery.trim().toLowerCase();
+    if (!needle) return [];
+    const found: GridMatch[] = [];
+    schemaRows.forEach((row, ri) => {
+      row.forEach((value, ci) => {
+        if (value.toLowerCase().includes(needle)) found.push({ row: ri, col: ci });
+      });
+    });
+    return found;
+  }, [findQuery, schemaRows]);
+
+  const activeMatch = matches[activeMatchIndex] ?? null;
+  const matchKeys = useMemo(
+    () => new Set(matches.map((m) => `${m.row}-${m.col}`)),
+    [matches]
+  );
+
+  useEffect(() => {
+    setActiveMatchIndex(0);
+  }, [findQuery, table.table_name]);
+
+  useEffect(() => {
+    if (!findOpen) return;
+    requestAnimationFrame(() => {
+      findInputRef.current?.focus();
+      findInputRef.current?.select();
+    });
+  }, [findOpen]);
+
+  useEffect(() => {
+    if (!activeMatch) return;
+    rowRefs.current[activeMatch.row]?.scrollIntoView({ block: "center" });
+  }, [activeMatch]);
+
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        setFindOpen(true);
+        return;
+      }
+      if (!findOpen) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setFindOpen(false);
+      } else if (e.key === "Enter" && matches.length > 0) {
+        e.preventDefault();
+        setActiveMatchIndex((i) => e.shiftKey
+          ? (i - 1 + matches.length) % matches.length
+          : (i + 1) % matches.length
+        );
+      }
+    };
+    document.addEventListener("keydown", handler);
+    return () => document.removeEventListener("keydown", handler);
+  }, [findOpen, matches.length]);
+
+  const goPrevMatch = () => {
+    if (matches.length === 0) return;
+    setActiveMatchIndex((i) => (i - 1 + matches.length) % matches.length);
+  };
+
+  const goNextMatch = () => {
+    if (matches.length === 0) return;
+    setActiveMatchIndex((i) => (i + 1) % matches.length);
+  };
+
   return (
-    <div style={{ padding: 10, overflow: "auto", flex: 1 }}>
+    <div className="schema-view">
+      {findOpen && (
+        <FindBar
+          query={findQuery}
+          onQueryChange={setFindQuery}
+          current={activeMatchIndex}
+          total={matches.length}
+          onPrev={goPrevMatch}
+          onNext={goNextMatch}
+          onClose={() => setFindOpen(false)}
+          inputRef={findInputRef}
+          placeholder="查找字段..."
+        />
+      )}
+      <div className="schema-scroll">
       <table className="schema-table">
         <thead>
           <tr>
@@ -581,17 +855,33 @@ function SchemaView({ table }: { table: TableMeta }) {
         </thead>
         <tbody>
           {table.columns.map((col, i) => (
-            <tr key={col.name}>
-              <td style={{ color: "var(--text-dim)" }}>{i + 1}</td>
-              <td style={{ fontFamily: "monospace" }}>{col.name}</td>
-              <td>
-                <span className={`schema-tag ${typeClass(col.dbf_type)}`}>{col.dbf_type}</span>
+            <tr
+              key={col.name}
+              ref={(el) => { rowRefs.current[i] = el; }}
+              className={activeMatch?.row === i ? "schema-row-active-match" : ""}
+            >
+              <td style={{ color: "var(--text-dim)" }}>
+                {matchKeys.has(`${i}-0`) ? highlightText(String(i + 1), findQuery) : i + 1}
+              </td>
+              <td style={{ fontFamily: "monospace" }}>
+                {matchKeys.has(`${i}-1`) ? highlightText(col.name, findQuery) : col.name}
               </td>
               <td>
-                <span className={`schema-tag ${typeClass(col.sqlite_type)}`}>{col.sqlite_type}</span>
+                <span className={`schema-tag ${typeClass(col.dbf_type)}`}>
+                  {matchKeys.has(`${i}-2`) ? highlightText(col.dbf_type, findQuery) : col.dbf_type}
+                </span>
               </td>
-              <td>{col.length}</td>
-              <td>{col.decimal_places > 0 ? col.decimal_places : "-"}</td>
+              <td>
+                <span className={`schema-tag ${typeClass(col.sqlite_type)}`}>
+                  {matchKeys.has(`${i}-3`) ? highlightText(col.sqlite_type, findQuery) : col.sqlite_type}
+                </span>
+              </td>
+              <td>{matchKeys.has(`${i}-4`) ? highlightText(String(col.length), findQuery) : col.length}</td>
+              <td>
+                {matchKeys.has(`${i}-5`)
+                  ? highlightText(col.decimal_places > 0 ? String(col.decimal_places) : "-", findQuery)
+                  : col.decimal_places > 0 ? col.decimal_places : "-"}
+              </td>
             </tr>
           ))}
         </tbody>
@@ -600,6 +890,7 @@ function SchemaView({ table }: { table: TableMeta }) {
         <div>文件路径：{table.source_path}</div>
         <div>编码：{table.encoding} &nbsp;|&nbsp; 导入时间：{table.imported_at.replace("T", " ")}</div>
         <div>总行数：{table.row_count.toLocaleString()}</div>
+      </div>
       </div>
     </div>
   );
